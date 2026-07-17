@@ -1,0 +1,30 @@
+{
+  "_comment": "Sample Firestore seed data for ClinicFlow. Import with firebase/seed_firestore.dart or the Firebase console. 'date' fields use YYYY-MM-DD; set them to today's date so tokens appear in the live queue. Passwords are NOT stored here — create the matching Auth users (see FIREBASE_SETUP.md).",
+
+  "users": {
+    "user_reception": { "name": "Priya Sharma", "email": "reception@clinicflow.app", "role": "receptionist" },
+    "user_admin": { "name": "Clinic Admin", "email": "admin@clinicflow.app", "role": "admin" },
+    "user_mehta": { "name": "Dr. Mehta", "email": "mehta@clinicflow.app", "role": "doctor", "doctorId": "doc_mehta" },
+    "user_sharma": { "name": "Dr. Sharma", "email": "sharma@clinicflow.app", "role": "doctor", "doctorId": "doc_sharma" }
+  },
+
+  "doctors": {
+    "doc_mehta": { "name": "Dr. Mehta", "specialty": "Dental Surgeon", "availabilityStatus": "inConsultation", "lastManualStatus": "available" },
+    "doc_sharma": { "name": "Dr. Sharma", "specialty": "Orthodontist", "availabilityStatus": "available", "lastManualStatus": "available" },
+    "doc_iyer": { "name": "Dr. Iyer", "specialty": "Implant Specialist", "availabilityStatus": "onBreak", "lastManualStatus": "onBreak" }
+  },
+
+  "settings": {
+    "clinic": { "clinicName": "ClinicFlow Dental", "averageConsultationMinutes": 8 },
+    "_meta": { "lastResetDate": "2026-07-16", "counter": 26 }
+  },
+
+  "tokens": {
+    "seed_21": { "tokenNumber": 21, "patientName": "Amit Verma", "phone": "9876543210", "doctorId": "doc_mehta", "doctorName": "Dr. Mehta", "status": "inConsultation", "date": "2026-07-16", "skipCount": 0, "createdAt": "2026-07-16T09:12:00" },
+    "seed_22": { "tokenNumber": 22, "patientName": "Neha Singh", "phone": "8765432109", "doctorId": "doc_mehta", "doctorName": "Dr. Mehta", "status": "called", "date": "2026-07-16", "skipCount": 0, "createdAt": "2026-07-16T09:20:00" },
+    "seed_23": { "tokenNumber": 23, "patientName": "Rahul Kumar", "phone": "9123456780", "doctorId": "doc_mehta", "doctorName": "Dr. Mehta", "status": "waiting", "date": "2026-07-16", "skipCount": 0, "createdAt": "2026-07-16T09:28:00" },
+    "seed_24": { "tokenNumber": 24, "patientName": "Pooja Patel", "phone": "9988776655", "doctorId": "doc_sharma", "doctorName": "Dr. Sharma", "status": "waiting", "date": "2026-07-16", "skipCount": 0, "createdAt": "2026-07-16T09:35:00" },
+    "seed_25": { "tokenNumber": 25, "patientName": "Vikram Das", "phone": "9871112223", "doctorId": "doc_sharma", "doctorName": "Dr. Sharma", "status": "waiting", "date": "2026-07-16", "skipCount": 0, "createdAt": "2026-07-16T09:40:00" },
+    "seed_26": { "tokenNumber": 26, "patientName": "Sneha Reddy", "phone": "9090909090", "doctorId": "doc_iyer", "doctorName": "Dr. Iyer", "status": "waiting", "date": "2026-07-16", "skipCount": 0, "createdAt": "2026-07-16T09:45:00" }
+  }
+}

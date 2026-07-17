@@ -1,0 +1,43 @@
+name: clinicflow
+description: "ClinicFlow — Walk-in Patient Queue Management for small clinics."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # State management
+  flutter_riverpod: ^2.6.1
+
+  # Firebase (real backend). App also runs in mock mode with no Firebase project.
+  firebase_core: ^3.8.0
+  firebase_auth: ^5.3.3
+  cloud_firestore: ^5.5.0
+
+  # Routing
+  go_router: ^14.6.2
+
+  # UI / formatting
+  google_fonts: ^6.2.1
+  intl: ^0.20.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+
+  # Bundled Lucide icon font — used via the base IconData constructor in
+  # lib/core/theme/app_icons.dart (no third-party package, so it compiles
+  # against this SDK's final IconData class).
+  fonts:
+    - family: Lucide
+      fonts:
+        - asset: assets/fonts/lucide.ttf

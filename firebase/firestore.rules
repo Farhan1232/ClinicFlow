@@ -1,0 +1,62 @@
+rules_version = '2';
+
+// ClinicFlow Firestore security rules.
+//
+// Model (PRD §6, §7):
+//  * Staff (receptionist / doctor / admin) authenticate; their role lives on
+//    users/{uid}.role.
+//  * Patients never authenticate — they only READ tokens/doctors/settings for
+//    the live lookup screen. They can never write.
+//
+// These rules are intentionally straightforward for a small clinic. Tighten
+// per-field as needed before production.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function role() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isStaff() {
+      return signedIn() && role() in ['receptionist', 'doctor', 'admin'];
+    }
+
+    function isAdmin() {
+      return signedIn() && role() == 'admin';
+    }
+
+    // Tokens: public READ (no-login patient lookup); only staff may write.
+    match /tokens/{tokenId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    // Doctors: public read (patient sees "currently serving"); staff write.
+    match /doctors/{doctorId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    // Clinic settings & reset metadata: public read; staff write.
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    // User profiles: a user reads their own; admins manage all. No public read.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // Archived daily history: staff only.
+    match /history/{date}/{document=**} {
+      allow read: if isStaff();
+      allow write: if isStaff();
+    }
+  }
+}

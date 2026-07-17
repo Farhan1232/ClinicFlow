@@ -1,0 +1,30 @@
+{
+  "_comment": "TEMPLATE — download your own google-services.json from the Firebase console (Project settings -> Your apps -> Android) and save it as android/app/google-services.json. The real file is git-ignored. Package name must be com.clinicflow.clinicflow. See FIREBASE_SETUP.md.",
+  "project_info": {
+    "project_number": "000000000000",
+    "project_id": "your-project-id",
+    "storage_bucket": "your-project-id.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+        "android_client_info": {
+          "package_name": "com.clinicflow.clinicflow"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "YOUR_ANDROID_API_KEY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
