@@ -8,6 +8,7 @@ import '../../core/theme/app_icons.dart';
 import '../../core/utils/day_key.dart';
 import '../../data/models/token.dart';
 import '../../data/models/token_status.dart';
+import '../../data/repositories/queue_logic.dart';
 import '../../providers/providers.dart';
 import '../../widgets/app_cards.dart';
 import '../../widgets/app_shell.dart';
@@ -80,14 +81,34 @@ class _Body extends ConsumerWidget {
 
     final active = tokens.where((t) => t.status != TokenStatus.cancelled);
     final total = active.length;
-    final waiting =
-        tokens.where((t) => t.status == TokenStatus.waiting).length;
+    final waitingTokens =
+        tokens.where((t) => t.status == TokenStatus.waiting).toList();
+    final waiting = waitingTokens.length;
     final completed =
         tokens.where((t) => t.status == TokenStatus.completed).length;
-    final avgWait = waiting == 0 ? 0 : (waiting / 2).ceil() * avgConsult;
 
+    // Average estimated wait across all waiting patients, computed from the
+    // live queue (per-doctor waiting-ahead × avg consult) — always consistent
+    // with the actual queue state (PRD §6, §11).
+    int avgWait = 0;
+    if (waitingTokens.isNotEmpty) {
+      var sum = 0;
+      for (final t in waitingTokens) {
+        final docTokens =
+            tokens.where((x) => x.doctorId == t.doctorId).toList();
+        sum += QueueLogic.estimatedWaitMinutes(
+          doctorTokens: docTokens,
+          forToken: t,
+          averageConsultationMinutes: avgConsult,
+        );
+      }
+      avgWait = (sum / waitingTokens.length).round();
+    }
+
+    // Ordered by real queue position so a re-queued/recalled patient shows in
+    // the correct place.
     final currentQueue = tokens.where((t) => t.status.isActive).toList()
-      ..sort((a, b) => a.tokenNumber.compareTo(b.tokenNumber));
+      ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
 
     final isWide = MediaQuery.sizeOf(context).width >= 900;
 

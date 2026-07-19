@@ -126,10 +126,7 @@ class _DoctorBody extends ConsumerWidget {
     final repo = ref.read(queueRepositoryProvider);
     final current = QueueLogic.currentInConsultation(tokens);
     final called = QueueLogic.currentCalled(tokens);
-    final waiting = tokens
-        .where((t) => t.status == TokenStatus.waiting)
-        .toList()
-      ..sort((a, b) => a.tokenNumber.compareTo(b.tokenNumber));
+    final waiting = QueueLogic.waitingQueue(tokens); // ordered front → back
     final skipped = tokens
         .where((t) =>
             t.status == TokenStatus.skipped || t.status == TokenStatus.noShow)

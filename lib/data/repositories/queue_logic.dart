@@ -1,11 +1,24 @@
 import '../models/token.dart';
 import '../models/token_status.dart';
 
-/// Pure, backend-independent queue rules (PRD §9, §11). Keeping the state
-/// machine here keeps the transition logic consistent and unit-testable in
+/// Pure, backend-independent queue rules (PRD §8–§11). Keeping the state
+/// machine here makes the transitions consistent and unit-testable in
 /// isolation from Firestore.
+///
+/// Queue position is driven by [QueueToken.orderIndex] (lower = nearer the
+/// front), NOT the token number — so a re-queued (Skip) or restored patient
+/// really moves to the back, and a recalled patient moves to the front, per
+/// the PRD.
 class QueueLogic {
   const QueueLogic._();
+
+  /// Waiting patients for one doctor, ordered front → back.
+  static List<QueueToken> waitingQueue(List<QueueToken> doctorTokens) {
+    final w =
+        doctorTokens.where((t) => t.status == TokenStatus.waiting).toList()
+          ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+    return w;
+  }
 
   /// Estimated wait for a waiting token = avg consult × waiting-ahead for the
   /// SAME doctor (PRD §11).
@@ -14,17 +27,15 @@ class QueueLogic {
     required QueueToken forToken,
     required int averageConsultationMinutes,
   }) {
-    final ahead = waitingAhead(doctorTokens, forToken);
-    return ahead * averageConsultationMinutes;
+    return waitingAhead(doctorTokens, forToken) * averageConsultationMinutes;
   }
 
-  /// Number of Waiting patients ahead of [forToken] in the same doctor's queue
-  /// (ordered by token number).
+  /// Number of Waiting patients ahead of [forToken] in the same doctor's queue.
   static int waitingAhead(List<QueueToken> doctorTokens, QueueToken forToken) {
     return doctorTokens
         .where((t) =>
             t.status == TokenStatus.waiting &&
-            t.tokenNumber < forToken.tokenNumber)
+            t.orderIndex < forToken.orderIndex)
         .length;
   }
 
@@ -32,34 +43,45 @@ class QueueLogic {
   /// and the total waiting count (PRD §8 — per-doctor, not clinic-wide).
   static ({int position, int total}) patientPosition(
       List<QueueToken> doctorTokens, QueueToken forToken) {
-    final waiting = doctorTokens
-        .where((t) => t.status == TokenStatus.waiting)
-        .toList()
-      ..sort((a, b) => a.tokenNumber.compareTo(b.tokenNumber));
-    final total = waiting.length;
+    final waiting = waitingQueue(doctorTokens);
     final idx = waiting.indexWhere((t) => t.id == forToken.id);
-    return (position: idx >= 0 ? idx + 1 : total, total: total);
+    return (position: idx >= 0 ? idx + 1 : waiting.length, total: waiting.length);
   }
 
   static QueueToken? currentInConsultation(List<QueueToken> doctorTokens) =>
-      _firstOrNull(doctorTokens
-          .where((t) => t.status == TokenStatus.inConsultation));
+      _firstOrNull(
+          doctorTokens.where((t) => t.status == TokenStatus.inConsultation));
 
   static QueueToken? currentCalled(List<QueueToken> doctorTokens) =>
-      _firstOrNull(
-          doctorTokens.where((t) => t.status == TokenStatus.called));
+      _firstOrNull(doctorTokens.where((t) => t.status == TokenStatus.called));
 
-  static QueueToken? frontWaiting(List<QueueToken> doctorTokens) {
-    final waiting = doctorTokens
-        .where((t) => t.status == TokenStatus.waiting)
-        .toList()
-      ..sort((a, b) => a.tokenNumber.compareTo(b.tokenNumber));
-    return waiting.isEmpty ? null : waiting.first;
+  static QueueToken? frontWaiting(List<QueueToken> doctorTokens) =>
+      _firstOrNull(waitingQueue(doctorTokens));
+
+  /// Order value that places a token at the BACK of the doctor's queue
+  /// (used by first Skip and Restore — PRD §9, §10).
+  static double backOrder(List<QueueToken> doctorTokens) {
+    if (doctorTokens.isEmpty) return 1;
+    final max = doctorTokens
+        .map((t) => t.orderIndex)
+        .reduce((a, b) => a > b ? a : b);
+    return max + 1;
   }
 
-  /// Which token (if any) the **Next** button would advance, and to what
-  /// status. Enforces at most one Called and one In-Consultation patient.
-  /// Returns null when Next should be disabled (PRD §9).
+  /// Order value that places a token at the FRONT of the doctor's queue
+  /// (used by Recall — PRD §9).
+  static double frontOrder(List<QueueToken> doctorTokens) {
+    if (doctorTokens.isEmpty) return 0;
+    final min = doctorTokens
+        .map((t) => t.orderIndex)
+        .reduce((a, b) => a < b ? a : b);
+    return min - 1;
+  }
+
+  /// Which token (if any) the **Next** button advances, and to what status.
+  /// Enforces at most one Called and one In-Consultation patient per doctor —
+  /// the single-active invariant that keeps every view consistent. Returns
+  /// null when Next should be disabled (PRD §9).
   static ({QueueToken token, TokenStatus to})? nextAction(
       List<QueueToken> doctorTokens) {
     final inConsult = currentInConsultation(doctorTokens);
@@ -88,15 +110,5 @@ class QueueLogic {
   static QueueToken? completeTarget(List<QueueToken> doctorTokens) =>
       currentInConsultation(doctorTokens);
 
-  /// Resolve a Skip: first skip → Skipped; second → No Show (terminal).
-  static QueueToken applySkip(QueueToken t) {
-    final newCount = t.skipCount + 1;
-    return t.copyWith(
-      status: newCount >= 2 ? TokenStatus.noShow : TokenStatus.skipped,
-      skipCount: newCount,
-    );
-  }
-
-  static T? _firstOrNull<T>(Iterable<T> it) =>
-      it.isEmpty ? null : it.first;
+  static T? _firstOrNull<T>(Iterable<T> it) => it.isEmpty ? null : it.first;
 }

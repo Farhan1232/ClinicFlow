@@ -12,6 +12,11 @@ class QueueToken {
   final DateTime createdAt;
   final String date; // yyyy-MM-dd bucket
   final int skipCount; // 0, 1, or 2 → drives Skip → No Show
+
+  /// Position within the queue. Lower = closer to the front. Set to the token
+  /// number on creation (arrival order); rewritten to move a token to the
+  /// back (Skip re-queue / Restore) or the front (Recall). PRD §8–§10.
+  final double orderIndex;
   final DateTime? calledAt;
   final DateTime? completedAt;
 
@@ -26,6 +31,7 @@ class QueueToken {
     required this.createdAt,
     required this.date,
     this.skipCount = 0,
+    this.orderIndex = 0,
     this.calledAt,
     this.completedAt,
   });
@@ -44,6 +50,7 @@ class QueueToken {
     DateTime? createdAt,
     String? date,
     int? skipCount,
+    double? orderIndex,
     DateTime? calledAt,
     DateTime? completedAt,
   }) {
@@ -58,6 +65,7 @@ class QueueToken {
       createdAt: createdAt ?? this.createdAt,
       date: date ?? this.date,
       skipCount: skipCount ?? this.skipCount,
+      orderIndex: orderIndex ?? this.orderIndex,
       calledAt: calledAt ?? this.calledAt,
       completedAt: completedAt ?? this.completedAt,
     );
@@ -73,14 +81,16 @@ class QueueToken {
         'createdAt': createdAt.toIso8601String(),
         'date': date,
         'skipCount': skipCount,
+        'orderIndex': orderIndex,
         'calledAt': calledAt?.toIso8601String(),
         'completedAt': completedAt?.toIso8601String(),
       };
 
   factory QueueToken.fromMap(String id, Map<String, dynamic> map) {
+    final number = (map['tokenNumber'] as num?)?.toInt() ?? 0;
     return QueueToken(
       id: id,
-      tokenNumber: (map['tokenNumber'] as num?)?.toInt() ?? 0,
+      tokenNumber: number,
       patientName: map['patientName'] as String? ?? '',
       phone: map['phone'] as String? ?? '',
       doctorId: map['doctorId'] as String? ?? '',
@@ -89,6 +99,8 @@ class QueueToken {
       createdAt: _parseDate(map['createdAt']) ?? DateTime(2000),
       date: map['date'] as String? ?? '',
       skipCount: (map['skipCount'] as num?)?.toInt() ?? 0,
+      // Fall back to arrival order for tokens written before orderIndex existed.
+      orderIndex: (map['orderIndex'] as num?)?.toDouble() ?? number.toDouble(),
       calledAt: _parseDate(map['calledAt']),
       completedAt: _parseDate(map['completedAt']),
     );

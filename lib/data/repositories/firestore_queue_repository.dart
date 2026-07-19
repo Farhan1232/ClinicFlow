@@ -11,9 +11,13 @@ import '../models/token_status.dart';
 import 'queue_logic.dart';
 import 'queue_repository.dart';
 
-/// Real Cloud Firestore backend (PRD §17). Real-time reads use `snapshots()`;
-/// the daily token sequence is generated inside a transaction so concurrent
-/// receptionists can never mint duplicate numbers (PRD §8).
+/// Real Cloud Firestore backend (PRD §17).
+///
+/// Reads use a single `where('date' == today)` query (auto-indexed) and filter
+/// the rest in memory — so NO composite indexes are required on the client's
+/// project. Writes follow the queue state machine in [QueueLogic], keeping a
+/// single-active (one Called + one In-Consultation) invariant per doctor so all
+/// three views stay perfectly in sync.
 class FirestoreQueueRepository implements QueueRepository {
   FirestoreQueueRepository(this._db);
 
@@ -43,7 +47,11 @@ class FirestoreQueueRepository implements QueueRepository {
         var ops = 0;
         for (final d in prev.docs) {
           batch.set(
-            _db.collection('history').doc(lastReset).collection('tokens').doc(d.id),
+            _db
+                .collection('history')
+                .doc(lastReset)
+                .collection('tokens')
+                .doc(d.id),
             d.data(),
           );
           if (++ops >= 400) {
@@ -76,13 +84,23 @@ class FirestoreQueueRepository implements QueueRepository {
     await batch.commit();
   }
 
+  /// All of today's tokens, ordered front → back by queue position.
+  List<QueueToken> _mapSorted(QuerySnapshot<Map<String, dynamic>> snap) {
+    final list =
+        snap.docs.map((d) => QueueToken.fromMap(d.id, d.data())).toList();
+    list.sort((a, b) {
+      final c = a.orderIndex.compareTo(b.orderIndex);
+      return c != 0 ? c : a.tokenNumber.compareTo(b.tokenNumber);
+    });
+    return list;
+  }
+
   @override
   Stream<List<QueueToken>> watchTodayTokens() {
-    return _tokens.where('date', isEqualTo: DayKey.today()).snapshots().map(
-        (snap) => (snap.docs
-            .map((d) => QueueToken.fromMap(d.id, d.data()))
-            .toList())
-          ..sort((a, b) => a.tokenNumber.compareTo(b.tokenNumber)));
+    return _tokens
+        .where('date', isEqualTo: DayKey.today())
+        .snapshots()
+        .map(_mapSorted);
   }
 
   @override
@@ -108,6 +126,16 @@ class FirestoreQueueRepository implements QueueRepository {
   Future<void> updateSettings(ClinicSettings settings) =>
       _settingsDoc.set(settings.toMap(), SetOptions(merge: true));
 
+  Future<List<QueueToken>> _todayTokens() async {
+    final snap = await _tokens.where('date', isEqualTo: DayKey.today()).get();
+    return _mapSorted(snap);
+  }
+
+  Future<List<QueueToken>> _doctorTokens(String doctorId) async {
+    final all = await _todayTokens();
+    return all.where((t) => t.doctorId == doctorId).toList();
+  }
+
   @override
   Future<QueueToken> createToken({
     required String patientName,
@@ -116,15 +144,12 @@ class FirestoreQueueRepository implements QueueRepository {
   }) async {
     final today = DayKey.today();
 
-    // Duplicate-phone guard (PRD §8).
-    final dupSnap =
-        await _tokens.where('date', isEqualTo: today).where('phone', isEqualTo: phone.trim()).get();
-    final active = dupSnap.docs
-        .map((d) => QueueToken.fromMap(d.id, d.data()))
-        .where((t) => t.status.isActive)
-        .toList();
-    if (active.isNotEmpty) {
-      throw DuplicateTokenError(active.first);
+    // Duplicate-phone guard (PRD §8) — date-only query, filter in memory.
+    final digits = phone.replaceAll(RegExp(r'\D'), '');
+    final existingActive = (await _todayTokens()).where((t) =>
+        t.status.isActive && t.phone.replaceAll(RegExp(r'\D'), '') == digits);
+    if (existingActive.isNotEmpty) {
+      throw DuplicateTokenError(existingActive.first);
     }
 
     final doctorSnap = await _doctors.doc(doctorId).get();
@@ -132,12 +157,13 @@ class FirestoreQueueRepository implements QueueRepository {
 
     // Transactionally allocate the next sequence number (PRD §8).
     final newRef = _tokens.doc();
-    final token = await _db.runTransaction<QueueToken>((tx) async {
+    return _db.runTransaction<QueueToken>((tx) async {
       final meta = await tx.get(_metaDoc);
       final data = meta.data();
       final storedDay = data?['lastResetDate'] as String?;
-      final counter =
-          (storedDay == today) ? ((data?['counter'] as num?)?.toInt() ?? 0) : 0;
+      final counter = (storedDay == today)
+          ? ((data?['counter'] as num?)?.toInt() ?? 0)
+          : 0;
       final next = counter + 1;
 
       tx.set(_metaDoc, {'lastResetDate': today, 'counter': next},
@@ -153,6 +179,7 @@ class FirestoreQueueRepository implements QueueRepository {
         status: TokenStatus.waiting,
         createdAt: DateTime.now(),
         date: today,
+        orderIndex: next.toDouble(), // arrives at the back in creation order
       );
       tx.set(newRef, {
         ...t.toMap(),
@@ -160,7 +187,6 @@ class FirestoreQueueRepository implements QueueRepository {
       });
       return t;
     });
-    return token;
   }
 
   @override
@@ -186,18 +212,14 @@ class FirestoreQueueRepository implements QueueRepository {
     if (t.status != TokenStatus.cancelled && t.status != TokenStatus.noShow) {
       return;
     }
+    // Restore to Waiting at the BACK of the queue (PRD §10).
+    final tokens = await _doctorTokens(t.doctorId);
     await _tokens.doc(tokenId).update({
       'status': TokenStatus.waiting.wire,
       'skipCount': 0,
+      'orderIndex': QueueLogic.backOrder(tokens),
+      'calledAt': null,
     });
-  }
-
-  Future<List<QueueToken>> _doctorTokens(String doctorId) async {
-    final snap = await _tokens
-        .where('date', isEqualTo: DayKey.today())
-        .where('doctorId', isEqualTo: doctorId)
-        .get();
-    return snap.docs.map((d) => QueueToken.fromMap(d.id, d.data())).toList();
   }
 
   @override
@@ -210,9 +232,8 @@ class FirestoreQueueRepository implements QueueRepository {
     }
     await _tokens.doc(action.token.id).update(update);
     if (action.to == TokenStatus.inConsultation) {
-      await _doctors
-          .doc(doctorId)
-          .update({'availabilityStatus': DoctorAvailability.inConsultation.wire});
+      await _doctors.doc(doctorId).update(
+          {'availabilityStatus': DoctorAvailability.inConsultation.wire});
     }
   }
 
@@ -233,11 +254,22 @@ class FirestoreQueueRepository implements QueueRepository {
     final tokens = await _doctorTokens(doctorId);
     final target = QueueLogic.skipTarget(tokens);
     if (target == null) return;
-    final updated = QueueLogic.applySkip(target);
-    await _tokens.doc(target.id).update({
-      'status': updated.status.wire,
-      'skipCount': updated.skipCount,
-    });
+
+    if (target.skipCount == 0) {
+      // First skip → auto re-queue at the BACK of Waiting (PRD §9).
+      await _tokens.doc(target.id).update({
+        'status': TokenStatus.waiting.wire,
+        'skipCount': 1,
+        'orderIndex': QueueLogic.backOrder(tokens),
+        'calledAt': null,
+      });
+    } else {
+      // Skipped a second time → No Show (terminal, PRD §9).
+      await _tokens.doc(target.id).update({
+        'status': TokenStatus.noShow.wire,
+        'skipCount': target.skipCount + 1,
+      });
+    }
     await _revertDoctor(doctorId);
   }
 
@@ -245,13 +277,28 @@ class FirestoreQueueRepository implements QueueRepository {
   Future<void> recall(String tokenId) async {
     final snap = await _tokens.doc(tokenId).get();
     final t = QueueToken.fromMap(tokenId, snap.data() ?? {});
-    if (t.status != TokenStatus.skipped && t.status != TokenStatus.noShow) {
+    if (t.status != TokenStatus.noShow && t.status != TokenStatus.skipped) {
       return;
     }
-    await _tokens.doc(tokenId).update({
-      'status': TokenStatus.called.wire,
-      'calledAt': FieldValue.serverTimestamp(),
-    });
+    final tokens = await _doctorTokens(t.doctorId);
+    final front = QueueLogic.frontOrder(tokens);
+
+    if (QueueLogic.currentCalled(tokens) != null) {
+      // A patient is already Called — place the recalled patient at the FRONT
+      // of Waiting so they're next, preserving the single-Called invariant
+      // (this is what kept the doctor and reception views out of sync).
+      await _tokens.doc(tokenId).update({
+        'status': TokenStatus.waiting.wire,
+        'orderIndex': front,
+      });
+    } else {
+      // Recall straight to Called at the front (PRD §9).
+      await _tokens.doc(tokenId).update({
+        'status': TokenStatus.called.wire,
+        'orderIndex': front,
+        'calledAt': FieldValue.serverTimestamp(),
+      });
+    }
   }
 
   @override
@@ -274,16 +321,10 @@ class FirestoreQueueRepository implements QueueRepository {
 
   @override
   Future<List<QueueToken>> lookupByToken(String input) async {
-    final digits = input.replaceAll(RegExp(r'\D'), '');
-    final number = int.tryParse(digits);
+    final number = int.tryParse(input.replaceAll(RegExp(r'\D'), ''));
     if (number == null) return [];
-    final snap = await _tokens
-        .where('date', isEqualTo: DayKey.today())
-        .where('tokenNumber', isEqualTo: number)
-        .get();
-    return snap.docs
-        .map((d) => QueueToken.fromMap(d.id, d.data()))
-        .where((t) => t.status.isActive)
+    return (await _todayTokens())
+        .where((t) => t.tokenNumber == number && t.status.isActive)
         .toList();
   }
 
@@ -291,21 +332,16 @@ class FirestoreQueueRepository implements QueueRepository {
   Future<List<QueueToken>> lookupByPhone(String phone) async {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (digits.isEmpty) return [];
-    final snap = await _tokens
-        .where('date', isEqualTo: DayKey.today())
-        .where('phone', isEqualTo: digits)
-        .get();
-    return snap.docs
-        .map((d) => QueueToken.fromMap(d.id, d.data()))
-        .where((t) => t.status.isActive)
+    return (await _todayTokens())
+        .where((t) =>
+            t.status.isActive &&
+            t.phone.replaceAll(RegExp(r'\D'), '') == digits)
         .toList();
   }
 
   @override
   Future<DailyReport> todayReport() async {
-    final snap =
-        await _tokens.where('date', isEqualTo: DayKey.today()).get();
-    final list = snap.docs.map((d) => QueueToken.fromMap(d.id, d.data()));
+    final list = await _todayTokens();
     final completed =
         list.where((t) => t.status == TokenStatus.completed).toList();
     final skippedNoShow = list
